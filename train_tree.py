@@ -244,7 +244,7 @@ def main() -> None:
             "num_threads": max(1, int(config.tree_train.lgb_num_threads)),
         }
 
-        categorical_features = [train_x.shape[1] - 5, train_x.shape[1] - 4]
+        categorical_features = [train_x.shape[1] - 2, train_x.shape[1] - 1]
         train_set = lgb.Dataset(train_x, label=train_y, free_raw_data=False, categorical_feature=categorical_features)
         val_set = lgb.Dataset(val_x, label=val_y, reference=train_set, free_raw_data=False, categorical_feature=categorical_features)
         booster = lgb.train(
@@ -259,25 +259,39 @@ def main() -> None:
             ],
         )
 
-        val_residual_pred = booster.predict(val_x, num_iteration=booster.best_iteration)
-        train_residual_pred = booster.predict(train_x, num_iteration=booster.best_iteration)
+        best_iteration = int(booster.best_iteration or config.tree_train.n_estimators)
+        val_residual_pred = booster.predict(val_x, num_iteration=best_iteration)
+        train_residual_pred = booster.predict(train_x, num_iteration=best_iteration)
         val_pred = val_residual_pred + val_base if residual_mode else val_residual_pred
         train_pred = train_residual_pred + train_base if residual_mode else train_residual_pred
         val_target = val_y + val_base if residual_mode else val_y
         train_target = train_y + train_base if residual_mode else train_y
+
+        final_x = np.concatenate([train_x, val_x], axis=0)
+        final_y = np.concatenate([train_y, val_y], axis=0)
+        final_set = lgb.Dataset(final_x, label=final_y, free_raw_data=False, categorical_feature=categorical_features)
+        final_booster = lgb.train(
+            params=params,
+            train_set=final_set,
+            num_boost_round=best_iteration,
+            valid_sets=[],
+            callbacks=[],
+        )
+
         metrics = {
             "mode": config.tree_train.mode,
             "train_rows": int(train_x.shape[0]),
             "val_rows": int(val_x.shape[0]),
             "feature_dim": int(train_x.shape[1]),
-            "best_iteration": int(booster.best_iteration or config.tree_train.n_estimators),
+            "best_iteration": best_iteration,
+            "final_train_rows": int(final_x.shape[0]),
             "train_rmse": _rmse(train_target, train_pred),
             "val_rmse": _rmse(val_target, val_pred),
             "val_r2": _r2(val_target, val_pred),
         }
 
         model_path = experiment_dir / "model.txt"
-        booster.save_model(str(model_path), num_iteration=booster.best_iteration)
+        final_booster.save_model(str(model_path), num_iteration=best_iteration)
         write_json(experiment_dir / "metrics.json", metrics)
         logger.info("tree_metrics %s", metrics)
         logger.info("saved_model=%s", model_path)

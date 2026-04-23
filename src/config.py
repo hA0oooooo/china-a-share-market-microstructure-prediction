@@ -154,7 +154,7 @@ class FullTrainConfig:
 
 @dataclass(slots=True)
 class TreeTrainConfig:
-    experiment_name: str = "lgb_residual"
+    experiment_name: str = "lgb_residual_context"
     seed: int = 42
     mode: str = "residual"
     deep_checkpoint: str = "cache/experiments/csrt_multisnap/full_train/last.pt"
@@ -162,8 +162,8 @@ class TreeTrainConfig:
     val_sample_max_rows: int = 600_000
     val_tail_dates: int = 20
     batch_size_windows: int = 16
-    feature_num_workers: int = 8
-    lgb_num_threads: int = 32
+    feature_num_workers: int = 16
+    lgb_num_threads: int = 48
     learning_rate: float = 0.03
     n_estimators: int = 800
     num_leaves: int = 255
