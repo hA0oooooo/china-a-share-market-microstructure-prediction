@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+
+.vscode
+.codex
+agent.md
+agent/
+
+cache/**
+data/raw/**
+logs/**
