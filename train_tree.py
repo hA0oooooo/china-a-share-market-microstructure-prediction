@@ -24,6 +24,7 @@ from utils.seed import seed_everything
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment-name", type=str, default="")
+    parser.add_argument("--mode", choices=("residual", "standalone"), default="")
     parser.add_argument("--deep-checkpoint", type=str, default="")
     return parser.parse_args()
 
@@ -156,8 +157,14 @@ def _r2(target: np.ndarray, pred: np.ndarray) -> float:
 def main() -> None:
     args = _parse_args()
     config = default_config(PROJECT_ROOT)
+    if args.mode.strip():
+        config.tree_train.mode = args.mode.strip()
+    if str(config.tree_train.mode).lower() == "standalone":
+        config.tree_train.deep_checkpoint = ""
     if args.experiment_name.strip():
         config.tree_train.experiment_name = args.experiment_name.strip()
+    elif str(config.tree_train.mode).lower() == "standalone" and config.tree_train.experiment_name == "lgb_residual_context":
+        config.tree_train.experiment_name = "lgb_context"
     if args.deep_checkpoint.strip():
         config.tree_train.deep_checkpoint = args.deep_checkpoint.strip()
 

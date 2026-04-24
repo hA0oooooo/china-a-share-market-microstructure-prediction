@@ -21,6 +21,8 @@ def configure_csrt_from_state(config: ProjectConfig, state: dict[str, torch.Tens
     input_dim = int(state["point_encoder.branch_a.input_proj.weight"].shape[1])
     config.csrt.d_model = d_model
     config.csrt.use_gauss = input_dim == config.data.num_features * 3
+    base_groups = 3 if config.csrt.use_gauss else 2
+    config.csrt.use_engineered_context = input_dim == config.data.num_features * (base_groups + 4)
     config.csrt.point_branch_hidden_dim = int(state["point_encoder.branch_a.fc1.weight"].shape[0] // 2)
     config.csrt.symbol_emb_dim = int(state["point_encoder.symbol_proj.weight"].shape[1])
     config.csrt.exchange_emb_dim = int(state["point_encoder.exchange_proj.weight"].shape[1])

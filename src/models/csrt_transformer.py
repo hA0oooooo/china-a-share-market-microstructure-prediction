@@ -14,7 +14,9 @@ class CSRTPointEncoder(nn.Module):
     def __init__(self, config: CSRTConfig, num_features: int) -> None:
         super().__init__()
         self.config = config
-        in_dim = num_features * (3 if config.use_gauss else 2)
+        base_groups = 3 if config.use_gauss else 2
+        context_groups = 4 if config.use_engineered_context else 0
+        in_dim = num_features * (base_groups + context_groups)
         self.branch_a = MLPBranch(in_dim, config.point_branch_hidden_dim, config.d_model, config.point_branch_dropout)
         self.branch_b = GatedTabularBranch(in_dim, config.point_branch_hidden_dim, config.d_model, config.point_branch_dropout)
         self.gate = nn.Linear(config.d_model * 2, config.d_model)
@@ -27,6 +29,40 @@ class CSRTPointEncoder(nn.Module):
         self.exchange_proj = nn.Linear(config.exchange_emb_dim, config.d_model, bias=False)
         self.time_embedding = nn.Embedding(config.num_times, config.time_of_day_emb_dim)
         self.time_proj = nn.Linear(config.time_of_day_emb_dim, config.d_model, bias=False)
+
+    @staticmethod
+    def _causal_mean(x: torch.Tensor, width: int) -> torch.Tensor:
+        width = max(1, min(int(width), int(x.shape[1])))
+        cumsum = torch.cumsum(x, dim=1)
+        prefix = cumsum[:, :-width]
+        padded = F.pad(prefix, (0, 0, 0, 0, 0, width))
+        steps = torch.arange(1, x.shape[1] + 1, device=x.device, dtype=x.dtype).view(1, -1, 1, 1)
+        prev_steps = (steps - width).clamp_min(0.0)
+        window_sum = cumsum - padded
+        denom = (steps - prev_steps).clamp_min(1.0)
+        return window_sum / denom
+
+    @staticmethod
+    def _market_residual(x: torch.Tensor) -> torch.Tensor:
+        return x - x.mean(dim=2, keepdim=True)
+
+    def _exchange_residual(self, x: torch.Tensor, exchange_ids: torch.Tensor) -> torch.Tensor:
+        exchange_ids = exchange_ids.to(device=x.device, dtype=torch.long).clamp(0, self.config.exchange_vocab_size - 1)
+        one_hot = F.one_hot(exchange_ids, num_classes=self.config.exchange_vocab_size).to(dtype=x.dtype)
+        counts = one_hot.sum(dim=0).clamp_min(1.0)
+        exchange_sum = torch.einsum("btsd,se->bted", x, one_hot)
+        exchange_mean = exchange_sum / counts.view(1, 1, -1, 1)
+        gathered = exchange_mean.index_select(dim=2, index=exchange_ids)
+        return x - gathered
+
+    def _engineered_context(self, raw: torch.Tensor, exchange_ids: torch.Tensor) -> list[torch.Tensor]:
+        prev = F.pad(raw[:, :-1], (0, 0, 0, 0, 1, 0))
+        delta1 = raw - prev
+        mean5 = self._causal_mean(raw, 5)
+        delta5 = raw - mean5
+        market_residual = self._market_residual(raw)
+        exchange_residual = self._exchange_residual(raw, exchange_ids)
+        return [delta1, delta5, market_residual, exchange_residual]
 
     def forward(
         self,
@@ -44,6 +80,8 @@ class CSRTPointEncoder(nn.Module):
             if gauss is None:
                 gauss = torch.zeros_like(raw)
             inputs.append(torch.nan_to_num(gauss.float(), nan=0.0, posinf=0.0, neginf=0.0))
+        if self.config.use_engineered_context:
+            inputs.extend(self._engineered_context(raw, exchange_ids))
         x = torch.cat(inputs, dim=-1)
         h_a = self.branch_a(x)
         h_b = self.branch_b(x)
