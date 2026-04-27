@@ -81,6 +81,12 @@ def _normalize_weights(weights: dict[str, float]) -> dict[str, float]:
     return {key: float(value / total) for key, value in weights.items()}
 
 
+def _normalize_csv_row(row: list[str] | None) -> list[str] | None:
+    if row is None:
+        return None
+    return [item.strip() for item in row]
+
+
 def main() -> None:
     args = _parse_args()
 
@@ -102,7 +108,7 @@ def main() -> None:
         for alias, path in submissions.items():
             handle = path.open("r", newline="", encoding="utf-8")
             reader = csv.reader(handle)
-            header = next(reader, None)
+            header = _normalize_csv_row(next(reader, None))
             if header != ["Uid", "prediction"]:
                 raise RuntimeError(f"Unexpected header in {path}: {header}")
             readers[alias] = (handle, reader)
@@ -118,7 +124,7 @@ def main() -> None:
         num_rows = 0
         aliases = list(submissions.keys())
         while True:
-            first_row = next(readers[aliases[0]][1], None)
+            first_row = _normalize_csv_row(next(readers[aliases[0]][1], None))
             if first_row is None:
                 break
             if len(first_row) != 2:
@@ -127,7 +133,7 @@ def main() -> None:
             values = {aliases[0]: float(first_row[1])}
 
             for alias in aliases[1:]:
-                row = next(readers[alias][1], None)
+                row = _normalize_csv_row(next(readers[alias][1], None))
                 if row is None:
                     raise RuntimeError(f"Submission '{alias}' ended early at row {num_rows + 2}.")
                 if len(row) != 2:
@@ -147,7 +153,7 @@ def main() -> None:
             num_rows += 1
 
         for alias in aliases:
-            tail = next(readers[alias][1], None)
+            tail = _normalize_csv_row(next(readers[alias][1], None))
             if tail is not None:
                 raise RuntimeError(f"Submission '{alias}' has extra rows beyond {num_rows}.")
 

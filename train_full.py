@@ -23,7 +23,6 @@ from utils.io import ensure_dir, write_json
 from utils.runlog import setup_logger, tee_stderr
 from utils.seed import seed_everything
 
-
 def _configure_torch_runtime(config) -> None:
     try:
         torch.set_num_threads(max(1, int(config.full_train.torch_num_threads)))
@@ -176,6 +175,7 @@ def _load_resume_checkpoint(model: nn.Module, checkpoint_path: Path, logger) -> 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment-name", type=str, default="")
+    parser.add_argument("--seed", type=int, default=-1)
     parser.add_argument("--init-checkpoint", type=str, default="")
     parser.add_argument("--resume-checkpoint", type=str, default="")
     return parser.parse_args()
@@ -186,6 +186,8 @@ def main() -> None:
     config = default_config(PROJECT_ROOT)
     if args.experiment_name.strip():
         config.full_train.experiment_name = args.experiment_name.strip()
+    if args.seed >= 0:
+        config.full_train.seed = int(args.seed)
     _configure_torch_runtime(config)
     runtime_ctx = init_distributed(
         discover_distributed_context(),

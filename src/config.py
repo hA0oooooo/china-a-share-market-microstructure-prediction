@@ -89,7 +89,7 @@ class CSRTConfig:
     context_gate_enabled: bool = True
     set_writeback_enabled: bool = False
     fusion_dropout: float = 0.05
-    use_engineered_context: bool = True
+    use_engineered_context: bool = False
 
 
 @dataclass(slots=True)
@@ -128,7 +128,7 @@ class TrainConfig:
 
 @dataclass(slots=True)
 class FullTrainConfig:
-    experiment_name: str = "csrt_multisnap_context"
+    experiment_name: str = "csrt_multisnap"
     seed: int = 42
     torch_num_threads: int = 4
     torch_num_interop_threads: int = 1
@@ -136,8 +136,8 @@ class FullTrainConfig:
     per_device_train_batch_size: int = 10
     num_workers: int = 4
     prefetch_factor: int = 2
-    learning_rate: float = 8e-5
-    min_learning_rate: float = 4e-6
+    learning_rate: float = 7e-5
+    min_learning_rate: float = 3e-6
     weight_decay: float = 1e-2
     warmup_ratio: float = 0.02
     max_epochs: int = 32

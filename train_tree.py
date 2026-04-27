@@ -20,10 +20,10 @@ from utils.io import ensure_dir, write_json
 from utils.runlog import setup_logger, tee_stderr
 from utils.seed import seed_everything
 
-
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment-name", type=str, default="")
+    parser.add_argument("--seed", type=int, default=-1)
     parser.add_argument("--mode", choices=("residual", "standalone"), default="")
     parser.add_argument("--deep-checkpoint", type=str, default="")
     return parser.parse_args()
@@ -157,6 +157,8 @@ def _r2(target: np.ndarray, pred: np.ndarray) -> float:
 def main() -> None:
     args = _parse_args()
     config = default_config(PROJECT_ROOT)
+    if args.seed >= 0:
+        config.tree_train.seed = int(args.seed)
     if args.mode.strip():
         config.tree_train.mode = args.mode.strip()
     if str(config.tree_train.mode).lower() == "standalone":
