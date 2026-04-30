@@ -2,10 +2,84 @@
 
 Participants are tasked with building predictive models using high-fidelity, aggregated Level 2 market data.
 
+项目的整体框架目标，是一次面向低信噪比金融市场的建模尝试：希望结合深度学习模型的表达能力与 vibe coding 的实验方式，在复杂、嘈杂、充满不确定性的微观结构数据中，捕捉可泛化的市场信号。项目关心的是建立一套能持续试错、快速迭代、并且便于解释实验方向的研究流程。项目代码框架也保持了工程性的简洁：数据预处理、模型训练、树模型补充、预测导出与最终融合之间职责清晰、接口直接，便于后续探索新的策略。正式提交的 submission ID 分别是 `52184784` 和 `52184600`，Public Score 为 0.2490。
+
+
+### 0. 提交版本
+
+**版本依赖**
+
+建议使用 Python `3.11`，依赖直接安装：
+
+```bash
+pip install -r requirements.txt
+```
+
+如果要复现深度学习训练，请确认安装的是和本机 CUDA 对应的 GPU 版 `torch`。
+
+**数据预处理**
+
+原始数据存放在根目录 `data/raw/` 下。先运行预处理脚本，把 parquet 转成 `cache/panel_cache`，同时生成后续训练所需的 transform cache，支持根据机器性能调整预处理参数：
+
+```bash
+python prepare_data.py
+python prepare_data.py --threads 32 --memory-limit 128GB
+```
+
+**深度学习模型训练**
+
+基础深度模型模型权重存放在 `cache/experiments/csrt_multisnap_context/full_train/last.pt`，对应训练命令如下：
+
+```bash
+OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 train_full.py --experiment-name csrt_multisnap_context --seed 42
+```
+
+我们实际使用的是 `4` 卡 DDP，也就是 `cuda:0,1,2,3`，`per_device_train_batch_size=10`，日志里单卡峰值显存约 `44.3 GB`。如果单卡显存更小，优先下调 `src/config.py` 中的 `full_train.per_device_train_batch_size`。
+
+该深度学习模型预测后的计算来的残差继续交给树模型拟合，由此得到第一个预测文件，更换种子再次进行训练深度模型，并用树模型拟合残差，得到第二个预测文件。最终预测文件是两个预测文件的按比例混合。
+
+以下命令可以更换种子重新进行训练
+
+```bash
+OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 train_full.py --experiment-name csrt_multisnap_context_seed43 --seed 43
+```
+
+**树模型训练**
+
+`lgb_residual_context` 是基于 `--seed 42` 深度学习模型预测的残差拟合的树模型，`--seed 43` 同理可以训练
+
+```bash
+python train_tree.py --experiment-name lgb_residual_context_seed --mode residual --seed 42 --deep-checkpoint cache/experiments/csrt_multisnap_context_seed/full_train/last.pt
+```
+
+**预测导出**
+
+深度学习模型与残差树模型组合导出的预测文件命令如下：
+
+```bash
+python predict.py --model tree --checkpoint cache/experiments/lgb_residual_context/full_train/model.txt --output cache/experiments/lgb_residual_context/full_train/submission_tree.csv
+```
+
+residual tree 在预测时会自动读取同目录 `config.json` 中记录的 `deep_checkpoint`
+
+更换不同种子的预测文件输出：
+
+```bash
+python predict.py --model tree --checkpoint cache/experiments/lgb_residual_context_seed43/full_train/model.txt --output cache/experiments/lgb_residual_context_seed43/full_train/submission_tree.csv
+```
+
+**预测文件融合**
+
+```bash
+python blend.py --submission new=cache/experiments/lgb_residual_context_seed43/full_train/submission_tree.csv --submission old=cache/experiments/lgb_residual_context/full_train/submission_tree.csv --blend 0.55-0.45=new:0.55,old:0.45 --blend 0.6-0.4=new:0.6,old:0.4 --output-dir cache/experiments/blends/final
+```
+
+最终生成的文件是 `cache/experiments/blends/final/0.55-0.45.csv` 和 `cache/experiments/blends/final/0.6-0.4.csv`。
+
 
 ### 1. 环境准备
 
-本项目使用 Python 3.10 左右的环境开发，核心依赖包括：
+本项目建议使用 Python 3.11，根目录的 `requirements.txt` 已包含运行所需的最小依赖集合。核心依赖包括：
 
 - `torch`：深度学习训练与推理
 - `numpy`：数组与内存映射处理
@@ -148,6 +222,11 @@ python prepare_data.py --threads 32 --memory-limit 128GB
 - `train.py` + `src/training/*`：负责 cross validation 验证、看 OOF 和实验对比
 - `train_full.py` / `train_tree.py` / `predict.py` / `blend.py`：负责 full-data 复训、出最终提交文件
 
+如果只看本文最主要的两个 full-train 例子，可以直接关注：
+
+- `cache/experiments/csrt_multisnap_context/full_train/`：单深度学习模型
+- `cache/experiments/lgb_residual_context/full_train/`：树模型残差加深度学习模型
+
 
 ### 4. 训练和测试脚本
 
@@ -187,7 +266,7 @@ python train.py --fold-index 0
 - `submission.csv`
 
 
-`train_full.py`：在全量训练集上训练深度学习模型。  
+`train_full.py`：在全量训练集上训练深度学习模型。正式说明里主要以 `cache/experiments/csrt_multisnap_context/full_train/` 作为单深度学习模型示例；该目录当前可见 `config.json` 与 `submission_last.csv`，如果需要重新训练，可使用下面的命令。  
 
 关键参数：
 
@@ -200,8 +279,8 @@ python train.py --fold-index 0
 
 ```bash
 OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 train_full.py \
-  --experiment-name csrt_multisnap_seed43 \
-  --seed 43
+  --experiment-name csrt_multisnap_context \
+  --seed 42
 ```
 
 输出目录通常是：
@@ -214,7 +293,7 @@ OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 train
 - `epoch_*.pt`
 - `config.json`
 
-`train_tree.py`：训练树模型。支持两种模式，分别是 `standalone` 树模型直接拟合目标以及 `residual` 树模型拟合残差 `target - deep_pred`，其中 residual 模式是后期最重要的用法。它会先加载一个 deep checkpoint，再在树特征中加入 deep prediction 相关信息，并学习 residual。
+`train_tree.py`：训练树模型。支持两种模式，分别是 `standalone` 树模型直接拟合目标以及 `residual` 树模型拟合残差 `target - deep_pred`，其中 residual 模式是提交文件的用法。它会先加载一个 deep checkpoint，再在树特征中加入 deep prediction 相关信息，并学习 residual。正式说明里主要以 `cache/experiments/lgb_residual_context/full_train/` 作为残差树模型示例；该目录当前可见 `model.txt`、`metrics.json`、`config.json` 与 `submission_tree.csv`。
 
 关键参数：
 
@@ -227,9 +306,9 @@ OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 train
 
 ```bash
 python train_tree.py \
-  --experiment-name lgb_residual_context_seed43 \
-  --seed 43 \
-  --deep-checkpoint cache/experiments/csrt_multisnap_seed43/full_train/last.pt
+  --experiment-name lgb_residual_context \
+  --seed 42 \
+  --deep-checkpoint cache/experiments/csrt_multisnap_context/full_train/last.pt
 ```
 
 输出目录通常是：
@@ -253,8 +332,8 @@ python train_tree.py \
 
 ```bash
 python predict.py --model csrt \
-  --checkpoint cache/experiments/csrt_multisnap/full_train/last.pt \
-  --output cache/experiments/csrt_multisnap/full_train/submission_last.csv
+  --checkpoint cache/experiments/csrt_multisnap_context/full_train/last.pt \
+  --output cache/experiments/csrt_multisnap_context/full_train/submission_last.csv
 ```
 
 ```bash
@@ -263,7 +342,7 @@ python predict.py --model tree \
   --output cache/experiments/lgb_residual_context/full_train/submission_tree.csv
 ```
 
-需要注意的是，residual tree 在预测时会再次加载其 `config.json` 中记录的 `deep_checkpoint`，因此树模型和上游 deep 模型是绑定的，不能随意混用
+需要注意的是，residual tree 在预测时会再次加载其 `config.json` 中记录的 `deep_checkpoint`。
 
 
 `blend.py`：对多个 submission 文件做逐行加权平均。
@@ -272,7 +351,7 @@ python predict.py --model tree \
 
 ```bash
 python blend.py \
-  --submission deep=cache/experiments/csrt_multisnap/full_train/submission_last.csv \
+  --submission deep=cache/experiments/csrt_multisnap_context/full_train/submission_last.csv \
   --submission residual=cache/experiments/lgb_residual_context/full_train/submission_tree.csv \
   --blend deep_residual=deep:0.9,residual:0.1 \
   --output-dir cache/experiments/blends/current
@@ -307,7 +386,7 @@ CSRT 架构探索阶段
 
 - `csrt_multisnap_tune`：对 `csrt_multisnap` 做低学习率续训或微调的版本，验证继续训练的边际效益。
 
-- `csrt_multisnap_context`：在 `csrt_multisnap` 基础上，额外引入 engineered context，`CSRTConfig.use_engineered_context` 就是为这类实验准备的。。
+- `csrt_multisnap_context`：在 `csrt_multisnap` 基础上，额外引入 engineered context，`CSRTConfig.use_engineered_context` 就是为这类实验准备的；在本文里，它也是最主要的单深度学习模型示例。
 
 树模型阶段
 
@@ -317,11 +396,11 @@ CSRT 架构探索阶段
 
 - `lgb_context`：standalone 树模型的重要版本，通常不依赖 deep checkpoint，而是直接用工程化统计特征做预测，在最终融合阶段，这条线更多扮演“补充视角”的角色。
 
-- `lgb_residual_context`：不直接预测目标，而是站在 deep 模型之后学习 residual，训练时先用 deep 模型产生 `deep_pred`，然后让树学习：`residual = target - deep_pred`，推理时再把树预测到的 residual 加回去，得到最终预测。
+- `lgb_residual_context`：不直接预测目标，而是站在 deep 模型之后学习 residual，训练时先用 deep 模型产生 `deep_pred`，然后让树学习：`residual = target - deep_pred`，推理时再把树预测到的 residual 加回去，得到最终预测；在本文里，它是最主要的“树模型残差加深度学习模型”示例。
 
 融合阶段
 
-- `cache/experiments/blends/final_round/all4.csv`：从 `blend_manifest.json` 可以看到，它融合了两个 deep submission 和两份 residual tree submission。
+- `blend.py`：可以直接对 `cache/experiments/csrt_multisnap_context/full_train/submission_last.csv` 和 `cache/experiments/lgb_residual_context/full_train/submission_tree.csv` 做加权融合，用来展示单深度学习模型与残差树模型的组合方式。
 
 
 ### 6. 输出

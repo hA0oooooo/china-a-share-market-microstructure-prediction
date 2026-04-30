@@ -1,0 +1,7 @@
+# Core runtime dependencies for this repository.
+# If you train on GPU, make sure the installed torch wheel matches your local CUDA runtime.
+torch>=2.4
+numpy==2.4.4
+duckdb==1.5.2
+pyarrow==23.0.1
+lightgbm>=4.0
